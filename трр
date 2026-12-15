@@ -1,0 +1,470 @@
+local Players = game:GetService("Players")
+local TweenService = game:GetService("TweenService")
+local RunService = game:GetService("RunService")
+local Workspace = game:GetService("Workspace")
+local LocalPlayer = Players.LocalPlayer
+
+-- Налаштування скрипта
+local Config = {
+    AutoFarm = false,
+    CoinESP = false,
+    Mode = "Fly", -- "Fly", "Under", "Teleport"
+    Speed = 24,
+    MurdererSafeDist = 35, -- Дистанція, на якій скрипт тікає від мардера до дальньої монети
+    MaxCoins = 40
+}
+
+local ModeLimits = {
+    Fly = 27,
+    Under = 23,
+    Teleport = 20
+}
+
+-- 1. СТВОРЕННЯ ІНТЕРФЕЙСУ (GUI)
+local ScreenGui = Instance.new("ScreenGui")
+ScreenGui.Name = "MM2AutoFarmPro"
+ScreenGui.ResetOnSpawn = false
+ScreenGui.Parent = LocalPlayer:WaitForChild("PlayerGui")
+
+-- Кнопка-смайлик (показується при згортанні меню)
+local MiniButton = Instance.new("TextButton")
+MiniButton.Size = UDim2.new(0, 42, 0, 42)
+MiniButton.Position = UDim2.new(0.05, 0, 0.35, 0)
+MiniButton.BackgroundColor3 = Color3.fromRGB(35, 35, 45)
+MiniButton.TextColor3 = Color3.fromRGB(255, 220, 50)
+MiniButton.Text = "😊"
+MiniButton.TextSize = 22
+MiniButton.Visible = false
+MiniButton.Active = true
+MiniButton.Draggable = true
+MiniButton.Parent = ScreenGui
+
+local MiniCorner = Instance.new("UICorner")
+MiniCorner.CornerRadius = UDim.new(1, 0)
+MiniCorner.Parent = MiniButton
+
+-- Головне вікно
+local MainFrame = Instance.new("Frame")
+MainFrame.Size = UDim2.new(0, 250, 0, 275)
+MainFrame.Position = UDim2.new(0.05, 0, 0.35, 0)
+MainFrame.BackgroundColor3 = Color3.fromRGB(25, 25, 32)
+MainFrame.BorderSizePixel = 0
+MainFrame.Active = true
+MainFrame.Draggable = true
+MainFrame.Parent = ScreenGui
+
+local MainCorner = Instance.new("UICorner")
+MainCorner.CornerRadius = UDim.new(0, 8)
+MainCorner.Parent = MainFrame
+
+-- Верхня панель із заголовком та мінусиком
+local TopBar = Instance.new("Frame")
+TopBar.Size = UDim2.new(1, 0, 0, 32)
+TopBar.BackgroundColor3 = Color3.fromRGB(38, 38, 48)
+TopBar.BorderSizePixel = 0
+TopBar.Parent = MainFrame
+
+local TopCorner = Instance.new("UICorner")
+TopCorner.CornerRadius = UDim.new(0, 8)
+TopCorner.Parent = TopBar
+
+local Title = Instance.new("TextLabel")
+Title.Size = UDim2.new(1, -35, 1, 0)
+Title.Position = UDim2.new(0, 10, 0, 0)
+Title.BackgroundTransparency = 1
+Title.TextColor3 = Color3.fromRGB(255, 255, 255)
+Title.Text = "MM2 Coin Farm"
+Title.Font = Enum.Font.GothamBold
+Title.TextSize = 14
+Title.TextXAlignment = Enum.TextXAlignment.Left
+Title.Parent = TopBar
+
+local MinimizeBtn = Instance.new("TextButton")
+MinimizeBtn.Size = UDim2.new(0, 26, 0, 26)
+MinimizeBtn.Position = UDim2.new(1, -29, 0, 3)
+MinimizeBtn.BackgroundColor3 = Color3.fromRGB(60, 60, 75)
+MinimizeBtn.TextColor3 = Color3.fromRGB(255, 255, 255)
+MinimizeBtn.Text = "-"
+MinimizeBtn.Font = Enum.Font.GothamBold
+MinimizeBtn.TextSize = 18
+MinimizeBtn.Parent = TopBar
+
+local MinBtnCorner = Instance.new("UICorner")
+MinBtnCorner.CornerRadius = UDim.new(0, 6)
+MinBtnCorner.Parent = MinimizeBtn
+
+-- Логіка згортання/розгортання
+MinimizeBtn.MouseButton1Click:Connect(function()
+    MiniButton.Position = MainFrame.Position
+    MainFrame.Visible = false
+    MiniButton.Visible = true
+end)
+
+MiniButton.MouseButton1Click:Connect(function()
+    MainFrame.Position = MiniButton.Position
+    MiniButton.Visible = false
+    MainFrame.Visible = true
+end)
+
+-- Допоміжна функція для створення кнопок
+local function createBtn(text, xScale, wScale, yPos, color)
+    local btn = Instance.new("TextButton")
+    btn.Size = UDim2.new(wScale, 0, 0, 32)
+    btn.Position = UDim2.new(xScale, 0, 0, yPos)
+    btn.BackgroundColor3 = color
+    btn.TextColor3 = Color3.fromRGB(255, 255, 255)
+    btn.Font = Enum.Font.GothamSemibold
+    btn.TextSize = 12
+    btn.Text = text
+    btn.Parent = MainFrame
+
+    local c = Instance.new("UICorner")
+    c.CornerRadius = UDim.new(0, 6)
+    c.Parent = btn
+    return btn
+end
+
+local FarmBtn = createBtn("Auto Farm: OFF", 0.05, 0.9, 40, Color3.fromRGB(130, 45, 45))
+local EspBtn = createBtn("Coin ESP: OFF", 0.05, 0.9, 78, Color3.fromRGB(130, 45, 45))
+
+-- Підпис вибору режиму фарма
+local ModeLabel = Instance.new("TextLabel")
+ModeLabel.Size = UDim2.new(0.9, 0, 0, 20)
+ModeLabel.Position = UDim2.new(0.05, 0, 0, 114)
+ModeLabel.BackgroundTransparency = 1
+ModeLabel.TextColor3 = Color3.fromRGB(200, 200, 210)
+ModeLabel.Text = "Вибір режиму фарма:"
+ModeLabel.Font = Enum.Font.Gotham
+ModeLabel.TextSize = 12
+ModeLabel.TextXAlignment = Enum.TextXAlignment.Left
+ModeLabel.Parent = MainFrame
+
+-- 3 окремі кнопки вибору режиму фарма
+local FlyBtn = createBtn("1. Fly", 0.05, 0.28, 136, Color3.fromRGB(55, 110, 185))
+local UnderBtn = createBtn("2. Under", 0.36, 0.28, 136, Color3.fromRGB(50, 50, 65))
+local TpBtn = createBtn("3. TP", 0.67, 0.28, 136, Color3.fromRGB(50, 50, 65))
+
+-- Окремий блок налаштування швидкості фарма
+local SpeedLabel = Instance.new("TextLabel")
+SpeedLabel.Size = UDim2.new(0.58, 0, 0, 32)
+SpeedLabel.Position = UDim2.new(0.05, 0, 0, 178)
+SpeedLabel.BackgroundTransparency = 1
+SpeedLabel.TextColor3 = Color3.fromRGB(220, 220, 220)
+SpeedLabel.Text = "Швидкість (макс 27):"
+SpeedLabel.Font = Enum.Font.Gotham
+SpeedLabel.TextSize = 12
+SpeedLabel.TextXAlignment = Enum.TextXAlignment.Left
+SpeedLabel.Parent = MainFrame
+
+local SpeedBox = Instance.new("TextBox")
+SpeedBox.Size = UDim2.new(0.32, 0, 0, 32)
+SpeedBox.Position = UDim2.new(0.63, 0, 0, 178)
+SpeedBox.BackgroundColor3 = Color3.fromRGB(45, 45, 55)
+SpeedBox.TextColor3 = Color3.fromRGB(255, 255, 255)
+SpeedBox.Text = tostring(Config.Speed)
+SpeedBox.Font = Enum.Font.GothamBold
+SpeedBox.TextSize = 13
+SpeedBox.ClearTextOnFocus = false
+SpeedBox.Parent = MainFrame
+
+local BoxCorner = Instance.new("UICorner")
+BoxCorner.CornerRadius = UDim.new(0, 6)
+BoxCorner.Parent = SpeedBox
+
+local StatusLabel = Instance.new("TextLabel")
+StatusLabel.Size = UDim2.new(0.9, 0, 0, 30)
+StatusLabel.Position = UDim2.new(0.05, 0, 0, 234)
+StatusLabel.BackgroundTransparency = 1
+StatusLabel.TextColor3 = Color3.fromRGB(170, 170, 180)
+StatusLabel.Text = "Статус: Очікування..."
+StatusLabel.Font = Enum.Font.Gotham
+StatusLabel.TextSize = 12
+StatusLabel.TextXAlignment = Enum.TextXAlignment.Left
+StatusLabel.Parent = MainFrame
+
+local function syncSpeedWithMode()
+    local maxSpd = ModeLimits[Config.Mode]
+    SpeedLabel.Text = "Швидкість (макс " .. maxSpd .. "):"
+    local num = tonumber(SpeedBox.Text) or maxSpd
+    num = math.clamp(num, 1, maxSpd)
+    Config.Speed = num
+    SpeedBox.Text = tostring(num)
+end
+
+local function setMode(newMode)
+    Config.Mode = newMode
+    FlyBtn.BackgroundColor3 = (newMode == "Fly") and Color3.fromRGB(55, 110, 185) or Color3.fromRGB(50, 50, 65)
+    UnderBtn.BackgroundColor3 = (newMode == "Under") and Color3.fromRGB(55, 110, 185) or Color3.fromRGB(50, 50, 65)
+    TpBtn.BackgroundColor3 = (newMode == "Teleport") and Color3.fromRGB(55, 110, 185) or Color3.fromRGB(50, 50, 65)
+    syncSpeedWithMode()
+end
+
+FlyBtn.MouseButton1Click:Connect(function()
+    setMode("Fly")
+end)
+
+UnderBtn.MouseButton1Click:Connect(function()
+    setMode("Under")
+end)
+
+TpBtn.MouseButton1Click:Connect(function()
+    setMode("Teleport")
+end)
+
+SpeedBox.FocusLost:Connect(function()
+    syncSpeedWithMode()
+end)
+
+-- Обробка кнопок Auto Farm та Coin ESP
+FarmBtn.MouseButton1Click:Connect(function()
+    Config.AutoFarm = not Config.AutoFarm
+    FarmBtn.Text = "Auto Farm: " .. (Config.AutoFarm and "ON" or "OFF")
+    FarmBtn.BackgroundColor3 = Config.AutoFarm and Color3.fromRGB(46, 130, 55) or Color3.fromRGB(130, 45, 45)
+    if not Config.AutoFarm then
+        StatusLabel.Text = "Статус: Вимкнено"
+    end
+end)
+
+EspBtn.MouseButton1Click:Connect(function()
+    Config.CoinESP = not Config.CoinESP
+    EspBtn.Text = "Coin ESP: " .. (Config.CoinESP and "ON" or "OFF")
+    EspBtn.BackgroundColor3 = Config.CoinESP and Color3.fromRGB(46, 130, 55) or Color3.fromRGB(130, 45, 45)
+end)
+
+-- 2. ДОПОМІЖНІ ФУНКЦІЇ ГРИ
+
+-- Пошук активної карти та контейнера монет
+local function getCoinContainer()
+    for _, obj in ipairs(Workspace:GetChildren()) do
+        if obj:IsA("Model") and obj:FindFirstChild("CoinContainer") then
+            return obj.CoinContainer
+        end
+    end
+    return nil
+end
+
+-- Перевірка, чи ти в катке (а не в лобі)
+local function isPlayerInMatch(rootPart)
+    local container = getCoinContainer()
+    if not container then return false end
+    for _, coin in ipairs(container:GetChildren()) do
+        if coin:IsA("BasePart") then
+            if (rootPart.Position - coin.Position).Magnitude < 450 then
+                return true
+            end
+        end
+    end
+    return false
+end
+
+-- Пошук позиції гравця з ножем (Murderer)
+local function getMurdererPosition()
+    for _, plr in ipairs(Players:GetPlayers()) do
+        if plr ~= LocalPlayer and plr.Character then
+            local char = plr.Character
+            local bp = plr:FindFirstChild("Backpack")
+            local hasKnife = false
+
+            for _, item in ipairs(char:GetChildren()) do
+                if item:IsA("Tool") and string.find(string.lower(item.Name), "knife") then
+                    hasKnife = true
+                    break
+                end
+            end
+            if not hasKnife and bp then
+                for _, item in ipairs(bp:GetChildren()) do
+                    if item:IsA("Tool") and string.find(string.lower(item.Name), "knife") then
+                        hasKnife = true
+                        break
+                    end
+                end
+            end
+
+            if hasKnife and char:FindFirstChild("HumanoidRootPart") then
+                return char.HumanoidRootPart.Position
+            end
+        end
+    end
+    return nil
+end
+
+-- Отримання кількості зібраних монет у сумці
+local function getCollectedCoins()
+    local playerGui = LocalPlayer:FindFirstChild("PlayerGui")
+    if playerGui then
+        local mainGui = playerGui:FindFirstChild("MainGUI")
+        if mainGui then
+            local bagText = mainGui:FindFirstChild("CoinBag", true)
+            if bagText then
+                for _, child in ipairs(bagText:GetDescendants()) do
+                    if child:IsA("TextLabel") and tonumber(child.Text) then
+                        return tonumber(child.Text)
+                    end
+                end
+            end
+        end
+    end
+    return 0
+end
+
+-- Вибір монети: найближчої або найдальшої від мардера
+local function selectTargetCoin(rootPart)
+    local container = getCoinContainer()
+    if not container then return nil end
+
+    local validCoins = {}
+    for _, coin in ipairs(container:GetChildren()) do
+        if coin.Name == "Coin_Server" and coin:FindFirstChild("TouchInterest") then
+            table.insert(validCoins, coin)
+        end
+    end
+    if #validCoins == 0 then return nil end
+
+    local murdererPos = getMurdererPosition()
+    local murdererNear = murdererPos and ((rootPart.Position - murdererPos).Magnitude <= Config.MurdererSafeDist)
+
+    local chosenCoin = nil
+    if murdererNear then
+        StatusLabel.Text = "Статус: Тікаю від мардера!"
+        local maxDistFromMurderer = -1
+        for _, coin in ipairs(validCoins) do
+            local dist = (coin.Position - murdererPos).Magnitude
+            if dist > maxDistFromMurderer then
+                maxDistFromMurderer = dist
+                chosenCoin = coin
+            end
+        end
+    else
+        StatusLabel.Text = "Статус: Збираю монети (" .. Config.Mode .. ")"
+        local minDist = math.huge
+        for _, coin in ipairs(validCoins) do
+            local dist = (coin.Position - rootPart.Position).Magnitude
+            if dist < minDist then
+                minDist = dist
+                chosenCoin = coin
+            end
+        end
+    end
+
+    return chosenCoin
+end
+
+-- 3. ПІДСВІТКА МОНЕТ (COIN ESP)
+task.spawn(function()
+    while task.wait(0.4) do
+        local container = getCoinContainer()
+        if container then
+            for _, coin in ipairs(container:GetChildren()) do
+                if coin.Name == "Coin_Server" then
+                    local hl = coin:FindFirstChild("CoinHighlight")
+                    if Config.CoinESP and coin:FindFirstChild("TouchInterest") then
+                        if not hl then
+                            hl = Instance.new("Highlight")
+                            hl.Name = "CoinHighlight"
+                            hl.FillColor = Color3.fromRGB(255, 215, 0)
+                            hl.OutlineColor = Color3.fromRGB(255, 255, 255)
+                            hl.FillTransparency = 0.3
+                            hl.OutlineTransparency = 0
+                            hl.Parent = coin
+                        end
+                    elseif hl then
+                        hl:Destroy()
+                    end
+                end
+            end
+        end
+    end
+end)
+
+-- Вимкнення колізій під час польоту / руху під підлогою
+RunService.Stepped:Connect(function()
+    if Config.AutoFarm and LocalPlayer.Character then
+        for _, part in ipairs(LocalPlayer.Character:GetDescendants()) do
+            if part:IsA("BasePart") then
+                part.CanCollide = false
+            end
+        end
+    end
+end)
+
+-- 4. ОСНОВНИЙ ЦИКЛ АВТОФАРМУ
+local isRespawning = false
+
+task.spawn(function()
+    while task.wait(0.1) do
+        if not Config.AutoFarm then continue end
+
+        local char = LocalPlayer.Character
+        local rootPart = char and char:FindFirstChild("HumanoidRootPart")
+        local humanoid = char and char:FindFirstChildOfClass("Humanoid")
+
+        if not rootPart or not humanoid or humanoid.Health <= 0 then
+            isRespawning = false
+            continue
+        end
+
+        if not isPlayerInMatch(rootPart) then
+            StatusLabel.Text = "Статус: У лобі (чекаю катку)"
+            isRespawning = false
+            continue
+        end
+
+        local coins = getCollectedCoins()
+        if coins >= Config.MaxCoins and not isRespawning then
+            isRespawning = true
+            StatusLabel.Text = "Статус: 40 монет! Респавн..."
+            humanoid.Health = 0
+            continue
+        end
+
+        local targetCoin = selectTargetCoin(rootPart)
+        if not targetCoin then
+            StatusLabel.Text = "Статус: Монет немає"
+            continue
+        end
+
+        local targetCFrame = targetCoin.CFrame
+        if Config.Mode == "Under" then
+            targetCFrame = targetCoin.CFrame * CFrame.new(0, -4.5, 0)
+        end
+
+        if Config.Mode == "Teleport" then
+            rootPart.CFrame = targetCFrame
+            local waitTime = math.max(1.0, 20 / Config.Speed)
+            task.wait(waitTime)
+        else
+            local dist = (rootPart.Position - targetCFrame.Position).Magnitude
+            local duration = math.max(0.05, dist / Config.Speed)
+            local tween = TweenService:Create(
+                rootPart,
+                TweenInfo.new(duration, Enum.EasingStyle.Linear),
+                {CFrame = targetCFrame}
+            )
+
+            local bodyVel = rootPart:FindFirstChild("FarmVelocity") or Instance.new("BodyVelocity")
+            bodyVel.Name = "FarmVelocity"
+            bodyVel.Velocity = Vector3.zero
+            bodyVel.MaxForce = Vector3.new(9e9, 9e9, 9e9)
+            bodyVel.Parent = rootPart
+
+            tween:Play()
+            local elapsed = 0
+            while elapsed < duration and Config.AutoFarm and targetCoin.Parent and targetCoin:FindFirstChild("TouchInterest") do
+                local mPos = getMurdererPosition()
+                if mPos and (rootPart.Position - mPos).Magnitude <= Config.MurdererSafeDist then
+                    break
+                end
+                elapsed = elapsed + task.wait(0.05)
+            end
+            tween:Cancel()
+
+            if bodyVel and bodyVel.Parent then
+                bodyVel:Destroy()
+            end
+
+            if Config.AutoFarm then
+                task.wait(0.3)
+            end
+        end
+    end
+end)
