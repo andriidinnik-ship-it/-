@@ -1,0 +1,550 @@
+-- HOT HUB | MM2 автофарм (Delta)
+-- Вкладки: Fly Farm (полёт), Under Farm (под полом), Teleport Farm (телепорт).
+-- Кнопка "−" сворачивает меню в кружок, нажми на кружок чтобы вернуть. "✕" закрывает всё.
+
+local Players = game:GetService("Players")
+local RunService = game:GetService("RunService")
+local TweenService = game:GetService("TweenService")
+local UIS = game:GetService("UserInputService")
+local lp = Players.LocalPlayer
+
+-- ===== НАСТРОЙКИ =====
+local CFG = {
+    FlyMax = 25,          -- максимум скорости Fly Farm
+    UnderMax = 23,        -- максимум скорости Under Farm
+    SpeedMin = 5,
+    AvoidRadius = 30,     -- игрок с ножом в руках ближе этого = опасность
+    CloseRadius = 15,     -- обычный игрок ближе этого = опасность (если AvoidAny = true)
+    AvoidAny = true,      -- беречься и обычных игроков (мардер может достать нож в последний момент)
+    MaxCoinDist = 200,    -- дальше этого монеты не берём
+    RoundWait = 10,       -- секунд ждать после старта раунда, прежде чем начать фарм
+    BagSize = 40,         -- столько монет в мешке, потом респавн
+    PickupDelay = 0.3,    -- пауза после монеты (Fly / Under)
+    UnderDepth = 4,       -- на сколько стадов ниже монеты быть в Under Farm (подбери под карту)
+    TeleportJump = 25,    -- резкий скачок больше этого = тебя телепортировала игра
+    BlacklistTime = 6,    -- сколько секунд пропускать "опасную" монету
+}
+
+local State = {
+    Mode = "fly", Farm = false, ESP = false,
+    Speed = {fly = CFG.FlyMax, under = CFG.UnderMax},
+    TpDelay = 0.7,        -- пауза между телепортами (слайдер Delay). Чем больше, тем меньше шанс кика
+}
+
+local running = true
+local active = false          -- true пока летим (нужен noclip)
+local statusLabel
+local IDLE = "Made for you 💚"
+local function setStatus(t) if statusLabel then statusLabel.Text = t end end
+
+-- ===== ХЕЛПЕРЫ =====
+local function hrp()
+    local c = lp.Character
+    return c and c:FindFirstChild("HumanoidRootPart")
+end
+
+local function alive()
+    local c = lp.Character
+    local h = c and c:FindFirstChildOfClass("Humanoid")
+    return h and h.Health > 0
+end
+
+local function respawn()
+    local c = lp.Character
+    local h = c and c:FindFirstChildOfClass("Humanoid")
+    if h then h.Health = 0 end
+end
+
+local weAnchored = false
+local function setAnchor(on)
+    local r = hrp()
+    if on then
+        if r and not r.Anchored then r.Anchored = true end
+        weAnchored = true
+    else
+        if weAnchored and r and r.Anchored then r.Anchored = false end
+        weAnchored = false
+    end
+end
+
+-- нож в руках виден всем игрокам: это не скрытая информация
+local function holdsKnife(char)
+    for _, t in ipairs(char:GetChildren()) do
+        if t:IsA("Tool") and string.find(string.lower(t.Name), "knife", 1, true) then return true end
+    end
+    return false
+end
+
+-- "эффективное" расстояние до ближайшей опасности:
+-- игрок с ножом опасен на AvoidRadius, обычный игрок только на CloseRadius
+local function nearestThreat(pos)
+    local best, bestPos = math.huge, nil
+    for _, p in ipairs(Players:GetPlayers()) do
+        if p ~= lp and p.Character then
+            local h = p.Character:FindFirstChildOfClass("Humanoid")
+            local r = p.Character:FindFirstChild("HumanoidRootPart")
+            if h and r and h.Health > 0 then
+                local d = (r.Position - pos).Magnitude
+                if not holdsKnife(p.Character) then
+                    if CFG.AvoidAny then d = d * (CFG.AvoidRadius / CFG.CloseRadius) else d = math.huge end
+                end
+                if d < best then best, bestPos = d, r.Position end
+            end
+        end
+    end
+    return best, bestPos
+end
+
+local function segDist(p, a, b)
+    local ab = b - a
+    local l2 = ab:Dot(ab)
+    local t = 0
+    if l2 > 0 then t = math.clamp((p - a):Dot(ab) / l2, 0, 1) end
+    return (p - (a + ab * t)).Magnitude
+end
+
+-- проходит ли прямой путь рядом с опасным игроком
+local function pathThreat(from, to)
+    for _, p in ipairs(Players:GetPlayers()) do
+        if p ~= lp and p.Character then
+            local h = p.Character:FindFirstChildOfClass("Humanoid")
+            local r = p.Character:FindFirstChild("HumanoidRootPart")
+            if h and r and h.Health > 0 then
+                local rad
+                if holdsKnife(p.Character) then rad = CFG.AvoidRadius
+                elseif CFG.AvoidAny then rad = CFG.CloseRadius end
+                if rad and segDist(r.Position, from, to) < rad then return true end
+            end
+        end
+    end
+    return false
+end
+
+-- ===== ПОИСК МОНЕТ И КАРТЫ =====
+local container
+local function findContainer()
+    if container and container.Parent then return container end
+    container = nil
+    for _, m in ipairs(workspace:GetChildren()) do
+        if m:IsA("Model") or m:IsA("Folder") then
+            local c = m:FindFirstChild("CoinContainer", true)
+            if c then container = c return c end
+        end
+    end
+    return nil
+end
+
+local function getCoins()
+    local list = {}
+    local c = findContainer()
+    if c then
+        for _, d in ipairs(c:GetDescendants()) do
+            if d:IsA("BasePart") and d.Transparency < 1 then table.insert(list, d) end
+        end
+    end
+    return list
+end
+
+local function mapBox()
+    local c = findContainer()
+    if not c then return nil end
+    local map = c:FindFirstAncestorOfClass("Model") or c
+    if not map:IsA("Model") then return nil end
+    local ok, cf, size = pcall(map.GetBoundingBox, map)
+    if ok then return cf, size end
+    return nil
+end
+
+local function inRound()
+    local r = hrp()
+    local cf, size = mapBox()
+    if not r or not cf then return false end
+    local rel = cf:PointToObjectSpace(r.Position)
+    local m = 60
+    return math.abs(rel.X) <= size.X / 2 + m and math.abs(rel.Y) <= size.Y / 2 + m and math.abs(rel.Z) <= size.Z / 2 + m
+end
+
+local function clampToMap(p)
+    local cf, size = mapBox()
+    if not cf then return p end
+    local rel = cf:PointToObjectSpace(p)
+    local hx, hz = size.X / 2 - 5, size.Z / 2 - 5
+    rel = Vector3.new(math.clamp(rel.X, -hx, hx), rel.Y, math.clamp(rel.Z, -hz, hz))
+    return cf:PointToWorldSpace(rel)
+end
+
+local function targetFor(coin)
+    if State.Mode == "under" then return coin.Position - Vector3.new(0, CFG.UnderDepth, 0) end
+    return coin.Position
+end
+
+-- ===== СЧЁТЧИК МОНЕТ =====
+local collected, failStreak, bagFull = 0, 0, false
+local counted = setmetatable({}, {__mode = "k"})
+local guiCount = nil
+local generation = 0
+local roundSince = nil
+local blacklist = {}
+lp.CharacterAdded:Connect(function() generation += 1; roundSince = nil end)
+
+local function blocked(c)
+    local t = blacklist[c]
+    return t and os.clock() < t
+end
+
+local watched
+local function watchContainer(c)
+    if watched == c then return end
+    watched = c
+    c.DescendantRemoving:Connect(function(d)
+        if d:IsA("BasePart") and not counted[d] then
+            local r = hrp()
+            if r and (d.Position - r.Position).Magnitude < 14 then
+                counted[d] = true
+                collected += 1
+            end
+        end
+    end)
+end
+
+-- если в интерфейсе игры есть счётчик "12/40", берём число оттуда (самое точное)
+task.spawn(function()
+    while running do
+        task.wait(0.7)
+        guiCount = nil
+        local pg = lp:FindFirstChild("PlayerGui")
+        if pg and State.Farm then
+            for _, d in ipairs(pg:GetDescendants()) do
+                if d:IsA("TextLabel") and d.Visible then
+                    local a, b = string.match(d.Text, "^%s*(%d+)%s*/%s*(%d+)%s*$")
+                    if a and tonumber(b) == CFG.BagSize then guiCount = tonumber(a) break end
+                end
+            end
+        end
+    end
+end)
+
+-- noclip пока летим
+RunService.Stepped:Connect(function()
+    if running and State.Farm and active and lp.Character then
+        for _, p in ipairs(lp.Character:GetDescendants()) do
+            if p:IsA("BasePart") then p.CanCollide = false end
+        end
+    end
+end)
+
+-- ===== ДВИЖЕНИЕ =====
+local function flyTo(target, ignoreDanger)
+    local r = hrp()
+    if not r then return false end
+    local gen = generation
+    local speed = (State.Mode == "under") and State.Speed.under or State.Speed.fly
+    local dist = (target - r.Position).Magnitude
+    local tween = TweenService:Create(r, TweenInfo.new(math.max(dist / speed, 0.05), Enum.EasingStyle.Linear), {CFrame = CFrame.new(target)})
+    tween:Play()
+    local last = r.Position
+    while tween.PlaybackState == Enum.PlaybackState.Playing do
+        task.wait(0.05)
+        local cur = hrp()
+        if not running or not State.Farm or not alive() or gen ~= generation or not cur then
+            tween:Cancel()
+            return false
+        end
+        -- резкий скачок = игра телепортировала тебя (старт раунда и т.п.)
+        if (cur.Position - last).Magnitude > CFG.TeleportJump then
+            tween:Cancel()
+            return "tp"
+        end
+        last = cur.Position
+        cur.AssemblyLinearVelocity = Vector3.zero
+        if not ignoreDanger and (nearestThreat(cur.Position) < CFG.AvoidRadius or nearestThreat(target) < CFG.AvoidRadius) then
+            tween:Cancel()
+            return "danger"
+        end
+    end
+    return true
+end
+
+local function tpTo(target)
+    local r = hrp()
+    if not r or not alive() then return false end
+    r.CFrame = CFrame.new(target)
+    r.AssemblyLinearVelocity = Vector3.zero
+    return true
+end
+
+-- убегаем от опасности К МОНЕТЕ, которая далеко от мардера и путь к которой не проходит рядом с ним
+local function escape()
+    local r = hrp()
+    if not r then return end
+    local _, tpos = nearestThreat(r.Position)
+    local best, bestScore
+    for _, c in ipairs(getCoins()) do
+        local dc = (c.Position - r.Position).Magnitude
+        if dc <= CFG.MaxCoinDist and not blocked(c) and nearestThreat(c.Position) >= CFG.AvoidRadius then
+            local tgt = targetFor(c)
+            if State.Mode == "tp" or not pathThreat(r.Position, tgt) then
+                local score = (tpos and (c.Position - tpos).Magnitude or 0) - dc * 0.5
+                if not bestScore or score > bestScore then best, bestScore = c, score end
+            end
+        end
+    end
+    local dest
+    if best then
+        dest = targetFor(best)
+    elseif tpos then
+        -- запасной вариант: отойти от мардера, но не за пределы карты
+        local dir = r.Position - tpos
+        dir = Vector3.new(dir.X, 0, dir.Z)
+        if dir.Magnitude < 0.1 then dir = Vector3.new(1, 0, 0) end
+        dest = clampToMap(r.Position + dir.Unit * 35)
+    else
+        return
+    end
+    setStatus("убегаю от опасности")
+    if State.Mode == "tp" then tpTo(dest) else flyTo(dest, true) end
+    task.wait(0.3)
+end
+
+-- ===== ОДИН ШАГ ФАРМА =====
+local loopWait = 0.2
+
+local function farmStep(r)
+    if State.Mode ~= "under" then setAnchor(false) end
+
+    if nearestThreat(r.Position) < CFG.AvoidRadius then
+        if State.Mode == "under" then setAnchor(true) end
+        active = true
+        escape()
+        active = false
+        return
+    end
+
+    local coins = getCoins()
+    table.sort(coins, function(a, b)
+        return (a.Position - r.Position).Magnitude < (b.Position - r.Position).Magnitude
+    end)
+    local picked, skipped = nil, 0
+    for _, c in ipairs(coins) do
+        if blocked(c)
+            or (c.Position - r.Position).Magnitude > CFG.MaxCoinDist
+            or nearestThreat(c.Position) < CFG.AvoidRadius
+            or (State.Mode ~= "tp" and pathThreat(r.Position, targetFor(c))) then
+            skipped += 1
+        else
+            picked = c
+            break
+        end
+    end
+    if #coins == 0 then setStatus("монет не осталось") return end
+    if not picked then setStatus("все монеты рядом с опасностью (" .. skipped .. ")") return end
+
+    setStatus("фарм: " .. (guiCount or collected) .. "/" .. CFG.BagSize)
+    loopWait = 0.03
+    if State.Mode == "under" then setAnchor(true) end
+    local tgt = targetFor(picked)
+    local res
+    active = true
+    if State.Mode == "tp" then res = tpTo(tgt) else res = flyTo(tgt, false) end
+    active = false
+
+    if res == "danger" then
+        blacklist[picked] = os.clock() + CFG.BlacklistTime
+        active = true
+        escape()
+        active = false
+    elseif res == "tp" then
+        roundSince = os.clock() - CFG.RoundWait + 3
+        task.wait(1)
+    elseif res == true then
+        if firetouchinterest and hrp() then
+            pcall(function()
+                firetouchinterest(hrp(), picked, 0)
+                firetouchinterest(hrp(), picked, 1)
+            end)
+        end
+        task.wait(State.Mode == "tp" and State.TpDelay or CFG.PickupDelay)
+
+        if picked.Parent and picked.Transparency < 1 then
+            failStreak += 1
+            blacklist[picked] = os.clock() + 3
+        else
+            failStreak = 0
+            if not counted[picked] then counted[picked] = true; collected += 1 end
+        end
+
+        local count = guiCount or collected
+        if count >= CFG.BagSize or (failStreak >= 4 and collected >= CFG.BagSize - 10) then
+            bagFull = true
+            setAnchor(false)
+            setStatus("мешок полный: респавн")
+            respawn()
+        elseif failStreak >= 4 then
+            setStatus("монеты не подбираются (подправь UnderDepth)")
+        end
+    end
+end
+
+task.spawn(function()
+    while running do
+        task.wait(loopWait)
+        loopWait = 0.2
+        active = false
+        if State.Farm then
+            local cc = findContainer()
+            if cc then watchContainer(cc) end
+            local r = hrp()
+            if not cc then
+                -- нет карты с монетами = лобби: стоим, сбрасываем счётчики
+                collected, failStreak, bagFull, roundSince = 0, 0, false, nil
+                setAnchor(false)
+                setStatus("лобби: жду раунд")
+            elseif not alive() or not r then
+                setStatus("жду персонажа")
+            elseif bagFull then
+                setAnchor(false)
+                setStatus("мешок полный, жду конца раунда")
+            elseif (guiCount or collected) >= CFG.BagSize then
+                bagFull = true
+                setAnchor(false)
+                setStatus("мешок полный: респавн")
+                respawn()
+            elseif not inRound() then
+                roundSince = nil
+                setStatus("ты не в раунде: стою")
+            elseif not roundSince then
+                roundSince = os.clock()
+                setStatus("старт раунда: жду " .. CFG.RoundWait .. " сек")
+            elseif os.clock() - roundSince < CFG.RoundWait then
+                setStatus("старт раунда: жду " .. math.ceil(CFG.RoundWait - (os.clock() - roundSince)) .. " сек")
+            else
+                farmStep(r)
+            end
+        else
+            setAnchor(false)
+        end
+    end
+end)
+
+-- ===== ESP МОНЕТ =====
+local guiParent = (gethui and gethui()) or game:GetService("CoreGui")
+local espFolder = Instance.new("Folder")
+espFolder.Name = tostring(math.random(1e5, 9e5))
+espFolder.Parent = guiParent
+local marks = {}
+
+local function clearESP()
+    for part, m in pairs(marks) do m.hl:Destroy(); m.bb:Destroy(); marks[part] = nil end
+end
+
+task.spawn(function()
+    while running do
+        task.wait(0.4)
+        if State.ESP then
+            local r = hrp()
+            for _, c in ipairs(getCoins()) do
+                if not marks[c] then
+                    local hl = Instance.new("Highlight")
+                    hl.Adornee = c
+                    hl.FillColor = Color3.fromRGB(255, 220, 60)
+                    hl.OutlineColor = Color3.new(1, 1, 1)
+                    hl.FillTransparency = 0.4
+                    hl.DepthMode = Enum.HighlightDepthMode.AlwaysOnTop
+                    hl.Parent = espFolder
+                    local bb = Instance.new("BillboardGui")
+                    bb.Adornee = c
+                    bb.Size = UDim2.fromOffset(90, 22)
+                    bb.AlwaysOnTop = true
+                    bb.StudsOffset = Vector3.new(0, 1.5, 0)
+                    bb.Parent = espFolder
+                    local l = Instance.new("TextLabel")
+                    l.BackgroundTransparency = 1
+                    l.Size = UDim2.fromScale(1, 1)
+                    l.TextColor3 = Color3.fromRGB(255, 220, 60)
+                    l.TextStrokeTransparency = 0
+                    l.TextScaled = true
+                    l.Font = Enum.Font.GothamBold
+                    l.Parent = bb
+                    marks[c] = {hl = hl, bb = bb, l = l}
+                end
+            end
+            for part, m in pairs(marks) do
+                if not part.Parent or part.Transparency >= 1 then
+                    m.hl:Destroy(); m.bb:Destroy(); marks[part] = nil
+                elseif r then
+                    m.l.Text = math.floor((part.Position - r.Position).Magnitude) .. "m"
+                end
+            end
+        end
+    end
+end)
+
+-- ===== МЕНЮ HOT HUB =====
+local GREEN = Color3.fromRGB(32, 255, 90)
+local DARK = Color3.fromRGB(10, 12, 10)
+local ROW = Color3.fromRGB(18, 20, 18)
+local WHITE = Color3.new(1, 1, 1)
+
+local function new(class, props, parent)
+    local o = Instance.new(class)
+    for k, v in pairs(props) do o[k] = v end
+    o.Parent = parent
+    return o
+end
+local function corner(o, r) return new("UICorner", {CornerRadius = UDim.new(0, r)}, o) end
+local function stroke(o, c, t) return new("UIStroke", {Color = c, Thickness = t, ApplyStrokeMode = Enum.ApplyStrokeMode.Border}, o) end
+local function label(parent, text, x, y, w, h, size, color, align, font)
+    return new("TextLabel", {
+        BackgroundTransparency = 1, Position = UDim2.fromOffset(x, y), Size = UDim2.fromOffset(w, h),
+        Text = text, TextColor3 = color or WHITE, TextSize = size or 16,
+        Font = font or Enum.Font.GothamBold, TextXAlignment = align or Enum.TextXAlignment.Left,
+    }, parent)
+end
+
+local gui = new("ScreenGui", {Name = tostring(math.random(1e5, 9e5)), ResetOnSpawn = false, DisplayOrder = 999, IgnoreGuiInset = true}, guiParent)
+
+local win = new("Frame", {
+    Size = UDim2.fromOffset(440, 292), Position = UDim2.new(0.5, -220, 0.5, -146),
+    BackgroundColor3 = DARK, BorderSizePixel = 0, Active = true,
+}, gui)
+corner(win, 16)
+stroke(win, GREEN, 2)
+new("UIGradient", {Color = ColorSequence.new(Color3.fromRGB(8, 10, 8), Color3.fromRGB(6, 34, 14)), Rotation = 90}, win)
+
+-- перетаскивание (info.moved = true, если реально тащили, а не просто нажали)
+local function makeDraggable(handle, target)
+    local info = {moved = false}
+    local dragging, dragStart, startPos = false, nil, nil
+    handle.InputBegan:Connect(function(i)
+        if i.UserInputType == Enum.UserInputType.MouseButton1 or i.UserInputType == Enum.UserInputType.Touch then
+            dragging = true
+            info.moved = false
+            dragStart = i.Position
+            startPos = target.Position
+        end
+    end)
+    UIS.InputChanged:Connect(function(i)
+        if dragging and (i.UserInputType == Enum.UserInputType.MouseMovement or i.UserInputType == Enum.UserInputType.Touch) then
+            local d = i.Position - dragStart
+            if d.Magnitude > 6 then info.moved = true end
+            if info.moved then
+                target.Position = UDim2.new(startPos.X.Scale, startPos.X.Offset + d.X, startPos.Y.Scale, startPos.Y.Offset + d.Y)
+            end
+        end
+    end)
+    UIS.InputEnded:Connect(function(i)
+        if i.UserInputType == Enum.UserInputType.MouseButton1 or i.UserInputType == Enum.UserInputType.Touch then
+            dragging = false
+        end
+    end)
+    return info
+end
+
+local titleBar = new("Frame", {Size = UDim2.fromOffset(440, 44), BackgroundTransparency = 1}, win)
+makeDraggable(titleBar, win)
+label(titleBar, "👑 HOT HUB 🔥🔥🔥🔥", 14, 5, 330, 34, 22, Color3.fromRGB(205, 255, 215), nil, Enum.Font.GothamBlack)
+
+local function smallButton(text, x)
+    local b = new("TextButton", {
+        Position = UDim2.fromOffset(x, 6), Size = UDim2.fromOffset(32, 32), Text = text, TextSize = 18,
+        TextColor3 = WHITE, Font = Enum.Font.Goth
