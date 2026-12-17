@@ -1,0 +1,624 @@
+local P = game:GetService("Players")
+local RS = game:GetService("RunService")
+local TS = game:GetService("TweenService")
+local lp = P.LocalPlayer
+local par = nil
+if gethui then
+local ok0, h0 = pcall(gethui)
+if ok0 and h0 then par = h0 end
+end
+if not par then
+local ok1, cg = pcall(function() return game:GetService("CoreGui") end)
+if ok1 and cg then par = cg end
+end
+if not par then par = lp:WaitForChild("PlayerGui") end
+local env = (getgenv and getgenv()) or _G
+local tok = {}
+env.HH = tok
+for _, g in ipairs(par:GetChildren()) do
+if g.Name == "HHG" then g:Destroy() end
+end
+local G = Color3.fromRGB(32, 255, 90)
+local D = Color3.fromRGB(12, 14, 12)
+local Y = Color3.fromRGB(34, 36, 34)
+local O = Color3.fromRGB(20, 120, 50)
+local W = Color3.new(1, 1, 1)
+local gui = Instance.new("ScreenGui")
+gui.Name = "HHG"
+gui.ResetOnSpawn = false
+local okp = pcall(function() gui.Parent = par end)
+if not okp or not gui.Parent then
+par = lp:WaitForChild("PlayerGui")
+gui.Parent = par
+end
+local function run() return env.HH == tok and gui.Parent ~= nil end
+game:GetService("UserInputService").InputBegan:Connect(function(i, gp)
+if not gp and i.KeyCode == Enum.KeyCode.RightShift then gui.Enabled = not gui.Enabled end
+end)
+local function mk(c, p, x, y, w, h, col, t, sz)
+local o = Instance.new(c)
+o.Position = UDim2.new(0, x, 0, y)
+o.Size = UDim2.new(0, w, 0, h)
+o.BorderSizePixel = 0
+if c == "TextLabel" then o.BackgroundTransparency = 1 else o.BackgroundColor3 = col end
+if t then
+o.Text = t
+o.TextColor3 = (c == "TextLabel") and col or W
+o.TextSize = sz or 15
+o.Font = Enum.Font.GothamBold
+end
+o.Parent = p
+return o
+end
+local function rd(o, r)
+local c = Instance.new("UICorner")
+c.CornerRadius = UDim.new(0, r)
+c.Parent = o
+end
+local L = mk("Frame", gui, 0, 0, 280, 110, D)
+L.AnchorPoint = Vector2.new(0.5, 0.5)
+L.Position = UDim2.new(0.5, 0, 0.5, 0)
+L.BorderSizePixel = 2
+L.BorderColor3 = G
+mk("TextLabel", L, 0, 10, 280, 34, G, "HOT HUB", 26)
+local ls = mk("TextLabel", L, 0, 48, 280, 20, Color3.fromRGB(180, 180, 185), "Loading...", 14)
+local bar = mk("Frame", L, 20, 78, 240, 12, Color3.fromRGB(45, 47, 45))
+local fill = mk("Frame", bar, 0, 0, 0, 12, G)
+for i = 1, 15 do
+fill.Size = UDim2.new(i / 15, 0, 1, 0)
+task.wait(0.06)
+end
+local C = {FlyMax = 50, UnderMax = 23, Min = 5, Avoid = 30, Close = 15, Dist = 600, Wait = 10, Bag = 40, Pick = 0.25, Depth = 6, Reach = 7, Jump = 25}
+local S = {m = "fly", on = false, esp = false, sp = {fly = 35, under = 23}, tp = 0.7}
+local act, holder, holding, last = false, nil, false, nil
+local stat = nil
+local function say(t) if stat then stat.Text = t end end
+local function hrp()
+local c = lp.Character
+if c then return c:FindFirstChild("HumanoidRootPart") end
+return nil
+end
+local function alive()
+local c = lp.Character
+local h = c and c:FindFirstChildOfClass("Humanoid")
+return h ~= nil and h.Health > 0
+end
+local function knife(ch)
+for _, t in ipairs(ch:GetChildren()) do
+if t:IsA("Tool") and string.find(string.lower(t.Name), "knife", 1, true) then return true end
+end
+return false
+end
+local function threat(pos)
+local b, bp = math.huge, nil
+for _, p in ipairs(P:GetPlayers()) do
+local c = p.Character
+local h = c and c:FindFirstChildOfClass("Humanoid")
+local r = c and c:FindFirstChild("HumanoidRootPart")
+if p ~= lp and h and r and h.Health > 0 then
+local d = (r.Position - pos).Magnitude
+if not knife(c) then d = d * C.Avoid / C.Close end
+if d < b then
+b = d
+bp = r.Position
+end
+end
+end
+return b, bp
+end
+local function pathBad(a, b)
+local ab = b - a
+local l2 = ab:Dot(ab)
+for _, p in ipairs(P:GetPlayers()) do
+local c = p.Character
+local h = c and c:FindFirstChildOfClass("Humanoid")
+local r = c and c:FindFirstChild("HumanoidRootPart")
+if p ~= lp and h and r and h.Health > 0 then
+local t = 0
+if l2 > 0 then t = math.clamp((r.Position - a):Dot(ab) / l2, 0, 1) end
+local rad = C.Close
+if knife(c) then rad = C.Avoid end
+if (r.Position - (a + ab * t)).Magnitude < rad then return true end
+end
+end
+return false
+end
+local box = nil
+local function findbox()
+if box and box.Parent then return box end
+box = nil
+for _, m in ipairs(workspace:GetChildren()) do
+if m:IsA("Model") or m:IsA("Folder") then
+local c = m:FindFirstChild("CoinContainer", true)
+if c then
+box = c
+return c
+end
+end
+end
+return nil
+end
+local function coins()
+local l = {}
+local c = findbox()
+if c then
+for _, d in ipairs(c:GetDescendants()) do
+if d:IsA("BasePart") and d.Transparency < 1 then table.insert(l, d) end
+end
+end
+return l
+end
+local bc, bs, bfor = nil, nil, nil
+local function mapbox()
+local c = findbox()
+if not c then return nil end
+if bfor ~= c then
+bfor = c
+bc = nil
+local m = c:FindFirstAncestorOfClass("Model") or c
+if m:IsA("Model") then
+local ok, cf, sz = pcall(function() return m:GetBoundingBox() end)
+if ok then
+bc = cf
+bs = sz
+end
+end
+end
+return bc, bs
+end
+local function inround()
+local r = hrp()
+local cf, sz = mapbox()
+if not r or not cf then return false end
+local v = cf:PointToObjectSpace(r.Position)
+return math.abs(v.X) <= sz.X / 2 + 60 and math.abs(v.Y) <= sz.Y / 2 + 60 and math.abs(v.Z) <= sz.Z / 2 + 60
+end
+local function clampmap(p)
+local cf, sz = mapbox()
+if not cf then return p end
+local v = cf:PointToObjectSpace(p)
+local hx = sz.X / 2 - 5
+local hz = sz.Z / 2 - 5
+return cf:PointToWorldSpace(Vector3.new(math.clamp(v.X, -hx, hx), v.Y, math.clamp(v.Z, -hz, hz)))
+end
+local function tgt(c)
+if S.m == "under" then return c.Position - Vector3.new(0, C.Depth, 0) end
+return c.Position
+end
+local orig = nil
+local function hold(on)
+local r = hrp()
+if on then
+if r and (not holder or holder.Parent ~= r) then
+if holder then holder:Destroy() end
+holder = Instance.new("BodyVelocity")
+holder.MaxForce = Vector3.new(1e9, 1e9, 1e9)
+holder.Velocity = Vector3.new(0, 0, 0)
+holder.Parent = r
+end
+if r then
+if not orig then orig = r.Size end
+if S.m == "under" then r.Size = Vector3.new(2, C.Reach * 2, 2) else r.Size = orig end
+end
+holding = true
+elseif holding then
+holding = false
+if holder then
+holder:Destroy()
+holder = nil
+end
+if r and orig then r.Size = orig end
+if r and last and inround() and r.Position.Y < last.Y - 1 then
+r.CFrame = CFrame.new(last + Vector3.new(0, 4, 0))
+end
+end
+end
+local function die()
+local c = lp.Character
+local h = c and c:FindFirstChildOfClass("Humanoid")
+if h then h.Health = 0 end
+end
+local function waitspot()
+local cf, sz = mapbox()
+if not cf then return nil end
+return Vector3.new(cf.Position.X - sz.X / 2 - 40, cf.Position.Y + 15, cf.Position.Z)
+end
+local got, fail, full = 0, 0, false
+local cnt = setmetatable({}, {__mode = "k"})
+local gcount, gen, rsince = nil, 0, nil
+local bl = {}
+lp.CharacterAdded:Connect(function()
+gen = gen + 1
+rsince = nil
+last = nil
+end)
+local function blocked(c)
+local t = bl[c]
+return t ~= nil and os.clock() < t
+end
+local watched = nil
+local function watch(c)
+if watched == c then return end
+watched = c
+c.DescendantRemoving:Connect(function(d)
+if d:IsA("BasePart") and not cnt[d] then
+local r = hrp()
+if r and (d.Position - r.Position).Magnitude < 14 then
+cnt[d] = true
+got = got + 1
+end
+end
+end)
+end
+task.spawn(function()
+while run() do
+task.wait(0.7)
+gcount = nil
+local pg = lp:FindFirstChild("PlayerGui")
+if pg and S.on then
+for _, d in ipairs(pg:GetDescendants()) do
+if d:IsA("TextLabel") and d.Visible then
+local a, b = string.match(d.Text, "^%s*(%d+)%s*/%s*(%d+)%s*$")
+if a and tonumber(b) == C.Bag then
+gcount = tonumber(a)
+break
+end
+end
+end
+end
+end
+end)
+RS.Stepped:Connect(function()
+if run() and S.on and (act or holding) and lp.Character then
+for _, p in ipairs(lp.Character:GetDescendants()) do
+if p:IsA("BasePart") then p.CanCollide = false end
+end
+end
+end)
+local zero = Vector3.new(0, 0, 0)
+local function fly(target, safe)
+local r = hrp()
+if not r then return false end
+local g0 = gen
+local sp = S.sp.fly
+if S.m == "under" then sp = S.sp.under end
+local tw = TS:Create(r, TweenInfo.new(math.max((target - r.Position).Magnitude / sp, 0.05), Enum.EasingStyle.Linear), {CFrame = CFrame.new(target)})
+tw:Play()
+local lastp = r.Position
+while tw.PlaybackState == Enum.PlaybackState.Playing do
+task.wait(0.05)
+local cur = hrp()
+if not run() or not S.on or not alive() or g0 ~= gen or not cur then
+tw:Cancel()
+return false
+end
+if (cur.Position - lastp).Magnitude > C.Jump then
+tw:Cancel()
+return "tp"
+end
+lastp = cur.Position
+cur.AssemblyLinearVelocity = zero
+if not safe and (threat(cur.Position) < C.Avoid or threat(target) < C.Avoid) then
+tw:Cancel()
+return "danger"
+end
+end
+return true
+end
+local function tpto(target)
+local r = hrp()
+if not r or not alive() then return false end
+r.CFrame = CFrame.new(target)
+r.AssemblyLinearVelocity = zero
+return true
+end
+local function escape()
+local r = hrp()
+if not r then return end
+local _, tp = threat(r.Position)
+local best, bsc = nil, nil
+for _, c in ipairs(coins()) do
+local dc = (c.Position - r.Position).Magnitude
+if dc <= C.Dist and not blocked(c) and threat(c.Position) >= C.Avoid then
+if S.m == "tp" or not pathBad(r.Position, tgt(c)) then
+local sc = dc * -0.5
+if tp then sc = sc + (c.Position - tp).Magnitude end
+if not bsc or sc > bsc then
+best = c
+bsc = sc
+end
+end
+end
+end
+local dest = nil
+if best then
+dest = tgt(best)
+elseif tp then
+local dir = r.Position - tp
+dir = Vector3.new(dir.X, 0, dir.Z)
+if dir.Magnitude < 0.1 then dir = Vector3.new(1, 0, 0) end
+dest = clampmap(r.Position + dir.Unit * 35)
+else
+return
+end
+say("Running from danger")
+if S.m == "tp" then tpto(dest) else fly(dest, true) end
+task.wait(0.3)
+end
+local lw = 0.2
+local function farm(r)
+if S.m ~= "under" then hold(false) end
+if threat(r.Position) < C.Avoid then
+if S.m == "under" then hold(true) end
+act = true
+escape()
+act = false
+return
+end
+local cs = coins()
+table.sort(cs, function(a, b) return (a.Position - r.Position).Magnitude < (b.Position - r.Position).Magnitude end)
+local pick, skip = nil, 0
+for _, c in ipairs(cs) do
+local bad = blocked(c) or (c.Position - r.Position).Magnitude > C.Dist or threat(c.Position) < C.Avoid
+if not bad and S.m ~= "tp" then bad = pathBad(r.Position, tgt(c)) end
+if bad then
+skip = skip + 1
+else
+pick = c
+break
+end
+end
+if #cs == 0 then
+say("No coins left")
+return
+end
+if not pick then
+say("All coins near danger (" .. skip .. ")")
+return
+end
+say(fail >= 6 and "Coins not picked up (change Depth/Reach)" or ("Farming: " .. (gcount or got) .. "/" .. C.Bag))
+lw = 0.03
+if S.m == "under" then hold(true) end
+last = pick.Position
+local res = false
+act = true
+if S.m == "tp" then res = tpto(tgt(pick)) else res = fly(tgt(pick), false) end
+act = false
+if res == "danger" then
+bl[pick] = os.clock() + 6
+act = true
+escape()
+act = false
+elseif res == "tp" then
+task.wait(1)
+elseif res == true then
+if firetouchinterest and hrp() then
+pcall(function()
+firetouchinterest(hrp(), pick, 0)
+firetouchinterest(hrp(), pick, 1)
+end)
+end
+if S.m == "tp" then task.wait(S.tp) else task.wait(C.Pick) end
+bl[pick] = os.clock() + 1.5
+task.spawn(function()
+task.wait(1.2)
+if pick.Parent and pick.Transparency < 1 then
+fail = fail + 1
+else
+fail = 0
+if not cnt[pick] then
+cnt[pick] = true
+got = got + 1
+end
+end
+end)
+end
+end
+task.spawn(function()
+while run() do
+task.wait(lw)
+lw = 0.2
+act = false
+if S.on then
+local cc = findbox()
+if cc then watch(cc) end
+local r = hrp()
+if not cc then
+got, fail, full, rsince, last = 0, 0, false, nil, nil
+hold(false)
+say("Lobby: waiting for round")
+elseif not alive() or not r then
+say("Waiting for character")
+elseif full then
+hold(false)
+say("Bag full, waiting for round end")
+elseif (gcount or got) >= C.Bag or (fail >= 6 and got >= C.Bag - 4) then
+full = true
+hold(false)
+say("Bag full: respawn")
+die()
+elseif not inround() then
+rsince = nil
+say("Not in round: standing")
+elseif not rsince then
+rsince = os.clock()
+elseif os.clock() - rsince < C.Wait then
+say("Behind the map: " .. math.ceil(C.Wait - (os.clock() - rsince)) .. " s")
+local sp = waitspot()
+if sp then
+if (r.Position - sp).Magnitude > 8 then
+act = true
+if S.m == "tp" then tpto(sp) else fly(sp, true) end
+act = false
+end
+hold(true)
+end
+else
+local ok, e = pcall(farm, r)
+if not ok then
+print("[HOT HUB] error: " .. tostring(e))
+say("Error: " .. string.sub(tostring(e), 1, 60))
+task.wait(1)
+end
+end
+else
+hold(false)
+end
+end
+end)
+local hl = {}
+local function clearesp()
+for p, h in pairs(hl) do
+h:Destroy()
+hl[p] = nil
+end
+end
+task.spawn(function()
+while run() do
+task.wait(0.5)
+if S.esp then
+for _, c in ipairs(coins()) do
+if not hl[c] then
+local h = Instance.new("Highlight")
+h.Adornee = c
+h.FillColor = Color3.fromRGB(255, 220, 60)
+h.DepthMode = Enum.HighlightDepthMode.AlwaysOnTop
+h.Parent = gui
+hl[c] = h
+end
+end
+for p, h in pairs(hl) do
+if not p.Parent or p.Transparency >= 1 then
+h:Destroy()
+hl[p] = nil
+end
+end
+end
+end
+end)
+local ok, err = pcall(function()
+local win = mk("Frame", gui, 0, 0, 380, 250, D)
+win.Position = UDim2.new(0.5, -190, 0.5, -125)
+win.BorderSizePixel = 2
+win.BorderColor3 = G
+win.Active = true
+win.Draggable = true
+win.Visible = false
+mk("TextLabel", win, 12, 6, 200, 30, G, "HOT HUB", 22)
+local mb = mk("TextButton", win, 298, 6, 34, 30, Y, "-")
+local xb = mk("TextButton", win, 338, 6, 34, 30, Y, "X")
+rd(mb, 8)
+rd(xb, 8)
+local bub = mk("TextButton", gui, 0, 0, 48, 48, D, "H", 22)
+bub.BorderSizePixel = 2
+bub.BorderColor3 = G
+bub.TextColor3 = G
+bub.Active = true
+bub.Draggable = true
+bub.Visible = false
+rd(bub, 24)
+mb.MouseButton1Click:Connect(function()
+bub.Position = win.Position
+win.Visible = false
+bub.Visible = true
+end)
+bub.MouseButton1Click:Connect(function()
+win.Position = bub.Position
+bub.Visible = false
+win.Visible = true
+end)
+local names = {fly = "Fly Farm", under = "Under Farm", tp = "Teleport Farm"}
+local order = {"fly", "under", "tp"}
+local tabs = {}
+local tg = mk("TextButton", win, 10, 92, 360, 36, Y, "")
+local sl = mk("TextLabel", win, 10, 138, 110, 30, W, "")
+local mn = mk("TextButton", win, 124, 138, 40, 30, Y, "-")
+local pl = mk("TextButton", win, 170, 138, 40, 30, Y, "+")
+local trk = mk("Frame", win, 222, 148, 148, 10, Color3.fromRGB(48, 50, 48))
+local bf = mk("Frame", trk, 0, 0, 0, 10, G)
+local eb = mk("TextButton", win, 10, 176, 360, 32, Y, "")
+rd(tg, 10)
+rd(mn, 8)
+rd(pl, 8)
+rd(trk, 5)
+rd(bf, 5)
+rd(eb, 10)
+sl.TextXAlignment = Enum.TextXAlignment.Left
+local function refresh()
+for _, m in ipairs(order) do
+tabs[m].BackgroundColor3 = (S.m == m) and O or Y
+end
+local on = S.on
+tg.Text = names[S.m] .. " - Auto Farm: " .. (on and "ON" or "OFF")
+tg.BackgroundColor3 = on and O or Y
+eb.Text = "Coin ESP: " .. (S.esp and "ON" or "OFF")
+eb.BackgroundColor3 = S.esp and O or Y
+local f = 0
+if S.m == "tp" then
+sl.Text = "Delay: " .. string.format("%.1f", S.tp)
+f = (S.tp - 0.4) / 1.6
+else
+local mx = C.UnderMax
+if S.m == "fly" then mx = C.FlyMax end
+sl.Text = "Speed: " .. S.sp[S.m]
+f = (S.sp[S.m] - C.Min) / (mx - C.Min)
+end
+bf.Size = UDim2.new(f, 0, 1, 0)
+end
+local function adj(d)
+if S.m == "tp" then
+S.tp = math.clamp(math.floor((S.tp + d * 0.1) * 10 + 0.5) / 10, 0.4, 2.0)
+else
+local mx = C.UnderMax
+if S.m == "fly" then mx = C.FlyMax end
+S.sp[S.m] = math.clamp(S.sp[S.m] + d, C.Min, mx)
+end
+refresh()
+end
+for i, m in ipairs(order) do
+local b = mk("TextButton", win, 10 + (i - 1) * 122, 46, 116, 36, Y, names[m], 13)
+rd(b, 10)
+tabs[m] = b
+b.MouseButton1Click:Connect(function()
+if S.on and S.m ~= m then
+S.on = false
+say("Made for you")
+end
+S.m = m
+refresh()
+end)
+end
+tg.MouseButton1Click:Connect(function()
+S.on = not S.on
+if not S.on then say("Made for you") end
+refresh()
+end)
+mn.MouseButton1Click:Connect(function() adj(-1) end)
+pl.MouseButton1Click:Connect(function() adj(1) end)
+eb.MouseButton1Click:Connect(function()
+S.esp = not S.esp
+if not S.esp then clearesp() end
+refresh()
+end)
+stat = mk("TextLabel", win, 0, 218, 380, 22, Color3.fromRGB(150, 150, 155), "Made for you", 14)
+xb.MouseButton1Click:Connect(function()
+env.HH = nil
+S.on = false
+pcall(hold, false)
+pcall(clearesp)
+gui:Destroy()
+end)
+refresh()
+win.Visible = true
+end)
+if ok then
+L:Destroy()
+print("HOT HUB loaded")
+else
+ls.Text = "Error: " .. tostring(err)
+ls.TextColor3 = Color3.fromRGB(255, 120, 120)
+ls.TextWrapped = true
+ls.Size = UDim2.new(0, 260, 0, 50)
+ls.Position = UDim2.new(0, 10, 0, 46)
+print("[HOT HUB] UI error: " .. tostring(err))
+end
